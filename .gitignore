@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 데이터·결과물 (용량이 크거나 재배포 불가)
+data/raw/**
+!data/raw/dialog/
+!data/raw/dialog/README.md
+data/cache/
+data/tokens*/
+artifacts/
+runs/
+*.pt
+*.tmp
