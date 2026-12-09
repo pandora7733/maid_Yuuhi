@@ -8,6 +8,9 @@ data/raw/**
 !data/raw/dialog/README.md
 data/cache/
 data/tokens*/
+data/sft/
+data/dpo/
+data/compare/
 artifacts/
 runs/
 *.pt

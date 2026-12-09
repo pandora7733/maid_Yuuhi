@@ -15,11 +15,12 @@
 
 | 단계 | 상태 |
 | --- | --- |
-| 환경 점검, tokenizer, 데이터 전처리, 사전학습 코드 | 완료 |
-| 캐릭터 설정서 (`docs/character_sheet.md`) | 작성 중 (사용자) |
-| SFT 데이터 합성 + SFT 코드 | 예정 |
-| DPO 코드 + 선호 데이터 | 예정 |
-| 채팅 인터페이스 | 예정 |
+| 환경 점검, tokenizer, 데이터 전처리, 사전학습 | 완료 (2.5B token, 12시간 7분, val loss 3.465) |
+| 캐릭터 설정서 (`docs/character_sheet.md`) | 완료 (아마미야 유우히, 예시 대화 25개) |
+| SFT 데이터 합성 + SFT | 완료: 총 8,662개 합성, SFT 2차 `runs/sft_v2` (val 1.528) |
+| DPO 코드 + 선호 데이터 | 완료: 2회 반복 DPO, 최종 모델 `runs/dpo_r2/best_model.pt` |
+| Gemma 3 비교 실험 | 완료: 같은 SFT 데이터로 Gemma 3 270M·1B 학습 후 블라인드 채점 (학습 기록 10장) |
+| 채팅 인터페이스 | 터미널 채팅 완료 (`python scripts/chat.py --ckpt runs/dpo_r2/best_model.pt`, Gemma는 `--ckpt runs/gemma1b_sft/best`) |
 
 ## 설치
 
