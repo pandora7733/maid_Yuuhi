@@ -26,29 +26,135 @@
 | [yuuhi-gemma3-1b](https://huggingface.co/pandora73/yuuhi-gemma3-1b) | 1.0B | Gemma 3 1B base | SFT (LoRA) | 7.03 |
 
 채점: 질문 57개 × 3번 답장을 Mistral Large 4가 모델 이름을 가리고 1–10점으로 매긴 평균. 자세한 비교는 [학습 기록 10장](docs/training/README.md#10-비교-실험-gemma-3).
+받아서 실행하는 방법은 아래 [모델 다운로드와 실행](#모델-다운로드와-실행)에 있습니다.
 
-### 바로 대화해 보기
+## 모델 다운로드와 실행
 
-transformers만 있으면 됩니다 (이 저장소 코드 불필요).
+학습된 모델은 Hugging Face에 있고, **이 저장소 코드 없이** `transformers`만으로 받아서 실행할 수 있습니다.
+
+### 1) 준비
+
+```bash
+pip install torch transformers          # Python 3.10 이상. GPU가 있으면 https://pytorch.org 에서 CUDA판 torch 설치
+```
+
+어떤 모델을 쓸지 고릅니다. 측정은 이 프로젝트의 노트북(16스레드 CPU / RTX 5070 Ti Laptop) 기준입니다.
+
+| 모델 | 받는 용량 | CPU에서 답장 1번 | 특징 |
+| --- | ---: | ---: | --- |
+| `pandora73/yuuhi-0.11b` | 0.44GB | 약 0.6초 | 직접 만든 모델. 가볍고 빠름 |
+| `pandora73/yuuhi-gemma3-270m` | 0.57GB | 약 2초 | Gemma 3 270M 미세조정 |
+| `pandora73/yuuhi-gemma3-1b` | 2.0GB | 약 7초 (GPU면 1초 안쪽) | 채점 점수가 가장 높음. 처음 보는 질문에 강함 |
+
+> 저장소가 **비공개**인 동안에는 접근 권한이 있는 계정으로 로그인해야 받을 수 있습니다:
+> `hf auth login` (토큰 입력) 또는 환경 변수 `HF_TOKEN=hf_...`. 공개된 뒤에는 로그인 없이 받을 수 있습니다.
+
+### 2) 방법 A: 코드에서 자동으로 받기 (가장 간단)
+
+`from_pretrained("<계정>/<모델>")`가 처음 실행할 때 모델을 자동으로 내려받고,
+그다음부터는 저장해 둔 파일(`~/.cache/huggingface/hub/`)을 씁니다.
 
 ```python
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-repo = "pandora73/yuuhi-0.11b"          # 또는 yuuhi-gemma3-270m, yuuhi-gemma3-1b
+repo = "pandora73/yuuhi-0.11b"          # 또는 pandora73/yuuhi-gemma3-270m, pandora73/yuuhi-gemma3-1b
 tok = AutoTokenizer.from_pretrained(repo)
 model = AutoModelForCausalLM.from_pretrained(repo)
+
 messages = [{"role": "system", "content": "오늘: 금요일 저녁."}, {"role": "user", "content": "나 왔어"}]
 x = tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt", return_dict=True)
 y = model.generate(**x)
 print(tok.decode(y[0, x["input_ids"].shape[1]:], skip_special_tokens=True))
+# 다녀오셨어요 주인님♡
+# 오늘도 고생 많으셨어요 ㅠㅠ
 ```
 
-이 저장소의 터미널 채팅 프로그램으로도 대화할 수 있습니다 (여러 턴, 요일·시간 자동 입력).
+### 3) 방법 B: 폴더로 먼저 내려받기 (인터넷 없이 쓰거나 파일을 직접 보고 싶을 때)
 
 ```bash
-python scripts/chat.py --ckpt runs/dpo_r2/best_model.pt        # 직접 학습한 checkpoint
-python scripts/chat.py --ckpt hf_export/yuuhi-gemma3-1b         # Hugging Face 형식 폴더
+hf download pandora73/yuuhi-0.11b --local-dir models/yuuhi-0.11b
+hf download pandora73/yuuhi-gemma3-1b --local-dir models/yuuhi-gemma3-1b
 ```
+
+`hf` 명령은 `transformers`와 함께 설치되는 `huggingface_hub`에 들어 있습니다.
+받은 뒤에는 코드의 `repo`에 폴더 경로를 넣으면 됩니다: `repo = "models/yuuhi-0.11b"`
+
+### 4) 여러 턴으로 대화하기
+
+아래를 `yuuhi_chat.py`로 저장하고 `python yuuhi_chat.py`로 실행합니다.
+요일·시간대를 자동으로 넣고, 이전 대화를 기억하며, GPU가 있으면 GPU를 씁니다.
+
+```python
+# yuuhi_chat.py: 유우히와 여러 턴 대화하기 (python yuuhi_chat.py)
+from datetime import datetime
+
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+REPO = "pandora73/yuuhi-0.11b"   # 또는 "pandora73/yuuhi-gemma3-1b", 내려받은 폴더 경로 "models/yuuhi-0.11b"
+
+def system_line():
+    """학습 때와 같은 모양의 system 줄: '오늘: 금요일 저녁.'"""
+    now = datetime.now()
+    day = "월화수목금토일"[now.weekday()] + "요일"
+    h = now.hour
+    tod = ("새벽" if h < 5 else "이른 아침" if h < 7 else "아침" if h < 9 else "오전" if h < 12 else
+           "점심" if h < 13 else "오후" if h < 18 else "저녁" if h < 21 else "밤")
+    return f"오늘: {day} {tod}."
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+tok = AutoTokenizer.from_pretrained(REPO)
+model = AutoModelForCausalLM.from_pretrained(
+    REPO, dtype=torch.bfloat16 if device == "cuda" else torch.float32).to(device).eval()
+
+history = []
+print("유우히와 대화를 시작합니다. (끝내려면 /quit, 기록 지우기 /reset)")
+while True:
+    try:
+        text = input("나: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        break
+    if text == "/quit":
+        break
+    if text == "/reset":
+        history = []
+        continue
+    if not text:
+        continue
+    history.append({"role": "user", "content": text})
+    messages = [{"role": "system", "content": system_line()}] + history[-20:]   # 최근 10번 주고받은 것만
+    x = tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt",
+                                return_dict=True).to(device)
+    with torch.no_grad():
+        y = model.generate(**x)   # temperature 0.7, top_p 0.9, 반복 벌점 1.1 (모델에 저장된 기본값)
+    reply = tok.decode(y[0, x["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+    for bubble in reply.split("\n"):
+        if bubble.strip():
+            print("유우히:", bubble.strip())
+    history.append({"role": "assistant", "content": reply})
+```
+
+```
+유우히와 대화를 시작합니다. (끝내려면 /quit, 기록 지우기 /reset)
+나: 나 왔어
+유우히: 다녀오셨어요 주인님♡
+유우히: 오늘도 고생 많으셨어요 ㅠㅠ
+나: 오늘 회사에서 혼났어
+유우히: 헉.. 무슨 일이에요? ㅠㅠ
+유우히: 많이 힘드셨겠어요... 유우히가 옆에 있을게요♡
+```
+
+### 알아 두면 좋은 것
+
+- **system 줄**은 `오늘: {요일} {시간대}.` 모양입니다(시간대: 새벽·이른 아침·아침·오전·점심·오후·저녁·밤).
+  이름을 알려 주려면 `사용자 이름: 민수. 오늘: 금요일 저녁.`처럼 앞에 붙입니다.
+- **답장의 줄바꿈 = 말풍선 하나**입니다. 보통 2–3개로 답합니다.
+- **생성 설정**은 모델에 기본값(temperature 0.7, top_p 0.9, 반복 벌점 1.1, 최대 160 token)이 들어 있습니다.
+  바꾸려면 `model.generate(**x, temperature=0.9, max_new_tokens=100)`처럼 넘깁니다.
+- 이 저장소를 받았다면 터미널 채팅 프로그램도 쓸 수 있습니다.
+  직접 학습한 checkpoint는 `python scripts/chat.py --ckpt runs/dpo_r2/best_model.pt`,
+  내려받은 Gemma 폴더는 `python scripts/chat.py --ckpt models/yuuhi-gemma3-1b` (Gemma 두 모델만 지원).
+- 한계: 사실 질문·위기 상황 대응이 약합니다. 자세한 내용은 각 모델 페이지의 "한계와 주의"를 보세요.
 
 ## 진행 상황
 
