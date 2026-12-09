@@ -21,9 +21,9 @@
 
 | 모델 | 크기 | 출발점 | 학습 | 블라인드 채점 |
 | --- | --- | --- | --- | ---: |
-| [yuuhi-0.11b](https://huggingface.co/{{HF_USER}}/yuuhi-0.11b) | 0.11B | 직접 사전학습 | SFT + DPO 2회 | 6.60 |
-| [yuuhi-gemma3-270m](https://huggingface.co/{{HF_USER}}/yuuhi-gemma3-270m) | 0.27B | Gemma 3 270M base | SFT (전체) | 6.10 |
-| [yuuhi-gemma3-1b](https://huggingface.co/{{HF_USER}}/yuuhi-gemma3-1b) | 1.0B | Gemma 3 1B base | SFT (LoRA) | 7.03 |
+| [yuuhi-0.11b](https://huggingface.co/pandora73/yuuhi-0.11b) | 0.11B | 직접 사전학습 | SFT + DPO 2회 | 6.60 |
+| [yuuhi-gemma3-270m](https://huggingface.co/pandora73/yuuhi-gemma3-270m) | 0.27B | Gemma 3 270M base | SFT (전체) | 6.10 |
+| [yuuhi-gemma3-1b](https://huggingface.co/pandora73/yuuhi-gemma3-1b) | 1.0B | Gemma 3 1B base | SFT (LoRA) | 7.03 |
 
 채점: 질문 57개 × 3번 답장을 Mistral Large 4가 모델 이름을 가리고 1–10점으로 매긴 평균. 자세한 비교는 [학습 기록 10장](docs/training/README.md#10-비교-실험-gemma-3).
 
@@ -34,7 +34,7 @@ transformers만 있으면 됩니다 (이 저장소 코드 불필요).
 ```python
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-repo = "{{HF_USER}}/yuuhi-0.11b"          # 또는 yuuhi-gemma3-270m, yuuhi-gemma3-1b
+repo = "pandora73/yuuhi-0.11b"          # 또는 yuuhi-gemma3-270m, yuuhi-gemma3-1b
 tok = AutoTokenizer.from_pretrained(repo)
 model = AutoModelForCausalLM.from_pretrained(repo)
 messages = [{"role": "system", "content": "오늘: 금요일 저녁."}, {"role": "user", "content": "나 왔어"}]

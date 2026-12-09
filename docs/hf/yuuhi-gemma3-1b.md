@@ -14,7 +14,7 @@ tags:
 
 # yuuhi-gemma3-1b: 한국어 전속 메이드 챗봇 (Gemma 3 1B 미세조정)
 
-Google **Gemma 3 1B base 모델**(10억 파라미터)을, 직접 만든 1.1억 모델([yuuhi-0.11b](https://huggingface.co/{{HF_USER}}/yuuhi-0.11b))과
+Google **Gemma 3 1B base 모델**(10억 파라미터)을, 직접 만든 1.1억 모델([yuuhi-0.11b](https://huggingface.co/pandora73/yuuhi-0.11b))과
 **같은 SFT 데이터**로 미세조정한 비교 실험 모델입니다. DPO는 하지 않았습니다.
 
 {{include _persona.md}}
