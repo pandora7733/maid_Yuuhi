@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """SFT 대화 데이터 합성: 큰 교사 모델(OpenAI 호환 API)에게 캐릭터 대화를 만들게 합니다.
 
-기본 대상은 NVIDIA NIM 무료 API(https://build.nvidia.com)입니다. 키는 환경 변수로만 받습니다.
+기본 대상은 NVIDIA NIM 무료 API(https://build.nvidia.com)입니다.
+키는 프로젝트 루트의 `.env`에서 자동으로 읽습니다 (`cp .env.example .env` 후 키 입력).
+`NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, `NVIDIA_API_KEY_3`, ... 넣은 개수만큼 인식하고, 키마다 --workers·--rpm을 따로 적용합니다.
 
-    export NVIDIA_API_KEY=nvapi-...          # 채팅·코드에 붙여 넣지 말고 터미널에서 직접
     python scripts/synth_sft.py --list-models
     python scripts/synth_sft.py --model <모델 이름> --n 20 --out data/sft/trial   # 시험 생성
     python scripts/synth_sft.py --show data/sft/trial                             # 결과 훑어보기
     python scripts/synth_sft.py --model <모델 이름> --n 6000 --out data/sft/synth  # 본 생성
-    # 키 여러 개: --key-files ~/.config/ko-gpt-maid/nvidia_api_key,~/.config/ko-gpt-maid/nvidia_api_key_2 (키마다 --workers·--rpm 적용)
     python scripts/synth_status.py data/sft/synth --watch 10                      # 실시간 진행 현황
     # 2차: 새 상황 세트 + 1차에서 너무 많이 나온 말풍선 피하기
     python scripts/synth_sft.py --model <모델 이름> --n 6000 --out data/sft/synth2 --situations v2 \
@@ -47,6 +47,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from kogpt.api_keys import mask, resolve_keys  # noqa: E402
 from kogpt.sft_seeds import SITUATION_SETS, Seed, category_shares, make_seed  # noqa: E402
 from kogpt.text_clean import hangul_ratio, normalize  # noqa: E402
 
@@ -409,7 +410,7 @@ def call_with_retry(client, messages, limiter: RateLimiter, stop: threading.Even
         except urllib.error.HTTPError as e:
             code = e.code
             if code in (401, 403):
-                raise FatalAPIError(f"인증 실패({code}). NVIDIA_API_KEY를 확인하세요.") from e
+                raise FatalAPIError(f"인증 실패({code}). .env의 NVIDIA_API_KEY 값을 확인하세요.") from e
             if code == 404:
                 raise FatalAPIError("모델을 찾을 수 없습니다(404). --list-models로 이름을 확인하세요.") from e
             if code in (400, 422):
@@ -730,8 +731,10 @@ def main() -> int:
     ap.add_argument("--sheet", default=str(DEFAULT_SHEET))
     ap.add_argument("--allow-draft", action="store_true", help="설정서에 (작성) 칸이 남아 있어도 실행")
     ap.add_argument("--base-url", default=os.environ.get("SYNTH_BASE_URL", DEFAULT_BASE_URL))
-    ap.add_argument("--api-key-env", default="NVIDIA_API_KEY", help="키가 든 환경 변수 이름. 여러 개면 쉼표로 구분")
-    ap.add_argument("--key-files", help="키가 한 줄 들어 있는 파일 경로. 여러 개면 쉼표로 구분 (환경 변수 대신)")
+    ap.add_argument("--api-key-env", default=None,
+                    help="키가 든 환경 변수 이름을 직접 지정 (쉼표 구분). 생략하면 .env의 NVIDIA_API_KEY, NVIDIA_API_KEY_2, ... 자동 인식")
+    ap.add_argument("--key-files", help="(예전 방식) 키가 한 줄 들어 있는 파일 경로들, 쉼표 구분")
+    ap.add_argument("--env-file", default=None, help="키를 읽을 .env 경로 (기본: 프로젝트 루트의 .env)")
     ap.add_argument("--rpm", type=float, default=35, help="키 하나당 분당 요청 수 상한 (무료 한도 40보다 여유 있게)")
     ap.add_argument("--workers", type=int, default=8, help="키 하나당 동시 요청 수 (응답이 느린 모델일수록 늘림)")
     ap.add_argument("--max-requests", type=int, default=None, help="이번 실행에서 보낼 최대 요청 수")
@@ -764,21 +767,15 @@ def main() -> int:
         sheet = "(시험용 설정서)"
         return run(args, lanes, sheet)
 
-    keys: list[str] = []
-    if args.key_files:
-        for f in args.key_files.split(","):
-            fp = Path(os.path.expanduser(f.strip()))
-            if not fp.exists():
-                print(f"[중단] 키 파일이 없습니다: {fp}")
-                return 2
-            keys.append(fp.read_text(encoding="utf-8").strip())
-    else:
-        for env in args.api_key_env.split(","):
-            k = os.environ.get(env.strip())
-            if not k:
-                print(f"[중단] 환경 변수 {env}가 없습니다. 터미널에서 export {env}=... 후 실행하세요.")
-                return 2
-            keys.append(k)
+    try:
+        keys = resolve_keys(args.key_files, args.api_key_env, env_path=args.env_file)
+    except FileNotFoundError as e:
+        print(f"[중단] {e}")
+        return 2
+    if not keys:
+        print("[중단] API 키를 찾지 못했습니다. `cp .env.example .env` 후 NVIDIA_API_KEY=... 줄을 채우세요. (README의 'API 키 설정' 참고)")
+        return 2
+    print(f"[키] {len(keys)}개 인식: " + ", ".join(mask(k) for k in keys), flush=True)
     extra = json.loads(args.extra_body)
     clients = [OpenAICompatClient(args.base_url, k, args.model or "", args.temperature, args.top_p,
                                   args.max_tokens, args.timeout, extra) for k in keys]

@@ -8,10 +8,23 @@ data/raw/**
 !data/raw/dialog/README.md
 data/cache/
 data/tokens*/
-data/sft/
-data/dpo/
+# SFT·DPO 합성 데이터는 결과 jsonl만 공개 (진행 기록·거절 목록·token화 파일·교사 모델 시험은 제외)
+data/sft/*
+!data/sft/synth/
+!data/sft/synth2/
+!data/sft/synth_boost/
+data/sft/synth*/*
+!data/sft/synth*/dialogs.jsonl
+data/dpo/*
+!data/dpo/*.jsonl
+hf_export/
 data/compare/
 artifacts/
 runs/
 *.pt
 *.tmp
+
+# API 키 (절대 커밋하지 않음). 예시는 .env.example
+.env
+.env.*
+!.env.example

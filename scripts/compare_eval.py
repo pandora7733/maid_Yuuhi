@@ -4,7 +4,7 @@
     # 1) 답장 만들기 + 글자당 loss + 블라인드 채점 입력 만들기
     python scripts/compare_eval.py gen --models ours=runs/sft_v2/best_model.pt g270=runs/gemma270m_sft/best g1b=runs/gemma1b_sft/best
     # 2) 채점 (DPO 채점 코드 그대로: 모델 이름을 가리고 순서를 섞은 후보로 1~10점)
-    python scripts/dpo_judge.py --inp data/compare/judge_in.jsonl --out data/compare/judged.jsonl --model ... --key-files ...
+    python scripts/dpo_judge.py --inp data/compare/judge_in.jsonl --out data/compare/judged.jsonl --model ...   (키는 .env에서 자동 인식)
     # 3) 모아서 표로
     python scripts/compare_eval.py report
 

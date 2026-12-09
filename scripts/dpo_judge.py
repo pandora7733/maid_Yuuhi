@@ -2,11 +2,12 @@
 """DPO 2단계: 교사 모델(Mistral)이 후보 답장을 캐릭터 설정서 기준으로 채점하고, 모범 답도 하나 씁니다.
 
     python scripts/dpo_judge.py --model mistralai/mistral-large-4-1t-a52b --extra-body '{"reasoning_effort":"low"}' \\
-        --key-files <키 파일들> --workers 40                       # data/dpo/candidates.jsonl → data/dpo/judged.jsonl
+        --workers 40                                               # data/dpo/candidates.jsonl → data/dpo/judged.jsonl
     python scripts/dpo_judge.py --mock                             # API 없이 흐름 시험
 
 입력 한 줄(프롬프트 하나)마다 요청 하나: 대화 + 후보 A~D → {"scores": {...}, "ideal": [...], "note": "..."}.
 자동 규칙 위반 후보(한자, 금지 표현, 끝나지 않음 등)는 교사 점수와 상관없이 1점으로 고정합니다.
+API 키는 `.env`의 NVIDIA_API_KEY, NVIDIA_API_KEY_2, ... 를 넣은 개수만큼 자동으로 씁니다(키마다 --workers 동시 요청).
 API 처리(키별 속도 제한, 재시도, 429 판정)는 scripts/synth_sft.py의 것을 그대로 씁니다.
 중간에 끊겨도 같은 명령으로 다시 실행하면 채점한 것은 건너뜁니다.
 """
@@ -29,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from kogpt.api_keys import mask, resolve_keys  # noqa: E402
 from kogpt.reply_check import check_reply  # noqa: E402
 from kogpt.text_clean import normalize  # noqa: E402
 from synth_sft import (DEFAULT_BASE_URL, DEFAULT_SHEET, DailyLimitError, FatalAPIError, Lane,  # noqa: E402
@@ -148,7 +150,9 @@ def main(argv=None) -> int:
     ap.add_argument("--model")
     ap.add_argument("--sheet", default=str(DEFAULT_SHEET))
     ap.add_argument("--base-url", default=DEFAULT_BASE_URL)
-    ap.add_argument("--key-files", help="키 파일 경로들(쉼표 구분)")
+    ap.add_argument("--key-files", help="(예전 방식) 키 파일 경로들, 쉼표 구분. 생략하면 .env에서 자동 인식")
+    ap.add_argument("--api-key-env", default=None, help="키가 든 환경 변수 이름 직접 지정 (쉼표 구분)")
+    ap.add_argument("--env-file", default=None, help="키를 읽을 .env 경로 (기본: 프로젝트 루트의 .env)")
     ap.add_argument("--rpm", type=float, default=35)
     ap.add_argument("--workers", type=int, default=40, help="키 하나당 동시 요청 수")
     ap.add_argument("--temperature", type=float, default=0.3)
@@ -166,10 +170,18 @@ def main(argv=None) -> int:
         lanes = [Lane(f"키{i + 1}", MockJudge(i), 100000, args.workers) for i in range(args.mock_lanes)]
         sheet = "(시험용 설정서)"
     else:
-        if not args.model or not args.key_files:
-            print("[중단] --model과 --key-files를 지정하세요.")
+        if not args.model:
+            print("[중단] --model을 지정하세요.")
             return 2
-        keys = [Path(os.path.expanduser(f.strip())).read_text(encoding="utf-8").strip() for f in args.key_files.split(",")]
+        try:
+            keys = resolve_keys(args.key_files, args.api_key_env, env_path=args.env_file)
+        except FileNotFoundError as e:
+            print(f"[중단] {e}")
+            return 2
+        if not keys:
+            print("[중단] API 키를 찾지 못했습니다. `cp .env.example .env` 후 NVIDIA_API_KEY=... 줄을 채우세요.")
+            return 2
+        print(f"[키] {len(keys)}개 인식: " + ", ".join(mask(k) for k in keys), flush=True)
         extra = json.loads(args.extra_body)
         lanes = [Lane(f"키{i + 1}", OpenAICompatClient(args.base_url, k, args.model, args.temperature, args.top_p,
                                                        args.max_tokens, args.timeout, extra), args.rpm, args.workers)
