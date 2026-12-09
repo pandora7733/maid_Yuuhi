@@ -19,7 +19,8 @@ data/dpo/*
 !data/dpo/*.jsonl
 hf_export/
 data/compare/
-artifacts/
+artifacts/*
+!artifacts/tokenizer.json
 runs/
 *.pt
 *.tmp

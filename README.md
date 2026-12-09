@@ -1,13 +1,54 @@
-# ko-gpt-maid
+# 유우히 (maid_Yuuhi): 처음부터 만든 한국어 메이드 챗봇 GPT
 
-약 1.1억 파라미터 한국어 GPT를 처음부터 학습해, 메이드 카페 메이드이자 여자친구인 캐릭터와
-인스타 DM처럼 대화하는 챗봇을 만드는 프로젝트입니다.
+약 1.1억 파라미터 한국어 GPT를 **tokenizer부터 사전학습, SFT, DPO까지 직접 학습**해,
+"주인님"을 모시는 전속 메이드 **아마미야 유우히**와 메신저처럼 대화하는 챗봇을 만든 프로젝트입니다.
+같은 데이터로 Google Gemma 3(270M, 1B)도 미세조정해 비교했습니다.
 
 ```
-사전학습 (한국어 능력) → SFT (캐릭터 말투·대화 형식) → 강화학습/DPO (더 캐릭터답고 자연스럽게)
+사전학습 (한국어 능력) → SFT (캐릭터 말투·대화 형식) → DPO (더 캐릭터답고 규칙을 지키게)
 ```
 
-목표 하드웨어: RTX 5070 Ti Laptop (VRAM 12GB), WSL2 (RAM 16GB).
+```
+나: 나 왔어
+유우히: 다녀오셨어요 주인님♡
+유우히: 오늘도 고생 많으셨어요 ㅠㅠ
+유우히: 피곤하시면 바로 쉬셔야죠!
+```
+
+학습 하드웨어: RTX 5070 Ti Laptop (VRAM 12GB), WSL2 (RAM 16GB).
+
+## 공개 모델 (Hugging Face)
+
+| 모델 | 크기 | 출발점 | 학습 | 블라인드 채점 |
+| --- | --- | --- | --- | ---: |
+| [yuuhi-0.11b](https://huggingface.co/{{HF_USER}}/yuuhi-0.11b) | 0.11B | 직접 사전학습 | SFT + DPO 2회 | 6.60 |
+| [yuuhi-gemma3-270m](https://huggingface.co/{{HF_USER}}/yuuhi-gemma3-270m) | 0.27B | Gemma 3 270M base | SFT (전체) | 6.10 |
+| [yuuhi-gemma3-1b](https://huggingface.co/{{HF_USER}}/yuuhi-gemma3-1b) | 1.0B | Gemma 3 1B base | SFT (LoRA) | 7.03 |
+
+채점: 질문 57개 × 3번 답장을 Mistral Large 4가 모델 이름을 가리고 1–10점으로 매긴 평균. 자세한 비교는 [학습 기록 10장](docs/training/README.md#10-비교-실험-gemma-3).
+
+### 바로 대화해 보기
+
+transformers만 있으면 됩니다 (이 저장소 코드 불필요).
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+repo = "{{HF_USER}}/yuuhi-0.11b"          # 또는 yuuhi-gemma3-270m, yuuhi-gemma3-1b
+tok = AutoTokenizer.from_pretrained(repo)
+model = AutoModelForCausalLM.from_pretrained(repo)
+messages = [{"role": "system", "content": "오늘: 금요일 저녁."}, {"role": "user", "content": "나 왔어"}]
+x = tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt", return_dict=True)
+y = model.generate(**x)
+print(tok.decode(y[0, x["input_ids"].shape[1]:], skip_special_tokens=True))
+```
+
+이 저장소의 터미널 채팅 프로그램으로도 대화할 수 있습니다 (여러 턴, 요일·시간 자동 입력).
+
+```bash
+python scripts/chat.py --ckpt runs/dpo_r2/best_model.pt        # 직접 학습한 checkpoint
+python scripts/chat.py --ckpt hf_export/yuuhi-gemma3-1b         # Hugging Face 형식 폴더
+```
 
 ## 진행 상황
 
@@ -20,7 +61,8 @@
 | SFT 데이터 합성 + SFT | 완료: 총 8,662개 합성, SFT 2차 `runs/sft_v2` (val 1.528) |
 | DPO 코드 + 선호 데이터 | 완료: 2회 반복 DPO, 최종 모델 `runs/dpo_r2/best_model.pt` |
 | Gemma 3 비교 실험 | 완료: 같은 SFT 데이터로 Gemma 3 270M·1B 학습 후 블라인드 채점 (학습 기록 10장) |
-| 채팅 인터페이스 | 터미널 채팅 완료 (`python scripts/chat.py --ckpt runs/dpo_r2/best_model.pt`, Gemma는 `--ckpt runs/gemma1b_sft/best`) |
+| 채팅 인터페이스 | 터미널 채팅 (`scripts/chat.py`) |
+| 배포 | Hugging Face 모델 3개 (`scripts/export_hf.py`, `scripts/upload_hf.py`) |
 
 ## 설치
 
@@ -29,6 +71,84 @@ conda activate ko-gpt-maid        # torch 2.11 + CUDA 12.8 (RTX 50 시리즈는 
 pip install -r requirements.txt
 python scripts/check_env.py       # GPU·RAM·swap·디스크·WSL 설정 점검 + 학습 시간 추정
 ```
+
+## API 키 설정 (`.env`)
+
+SFT 대화 합성(`synth_sft.py`)과 DPO 채점(`dpo_judge.py`)은 교사 모델 API를 씁니다.
+기본은 [NVIDIA NIM](https://build.nvidia.com)의 무료 API(OpenAI 호환)입니다. 키는 **`.env` 파일에서만** 읽습니다.
+
+1. 키 발급: https://build.nvidia.com 로그인 → 아무 모델 페이지 → **Get API Key** (`nvapi-`로 시작)
+2. `.env` 만들기
+
+   ```bash
+   cp .env.example .env
+   chmod 600 .env          # 나만 읽을 수 있게 (선택)
+   ```
+
+3. `.env`에 키 넣기. **키는 몇 개든 넣은 만큼 자동으로 인식**합니다.
+
+   ```dotenv
+   NVIDIA_API_KEY=nvapi-첫번째키
+   NVIDIA_API_KEY_2=nvapi-두번째키
+   NVIDIA_API_KEY_3=nvapi-세번째키
+   # 더 있으면 NVIDIA_API_KEY_4, _5, ... 계속. 번호가 비어도 됨. 한 줄로: NVIDIA_API_KEYS=nvapi-a,nvapi-b
+   ```
+
+4. 확인: 실행하면 맨 처음에 인식한 키 개수가 나옵니다 (키는 가려서 표시).
+
+   ```bash
+   python scripts/synth_sft.py --list-models
+   # [키] 3개 인식: nvapi-…AbCd, nvapi-…EfGh, nvapi-…IjKl
+   ```
+
+- 키마다 동시 요청 수(`--workers`)와 분당 요청 수(`--rpm`, 무료 한도 40보다 낮은 35)를 **따로** 적용합니다.
+  그래서 키가 2개면 약 2배, 4개면 약 4배 빠르게 만듭니다. 한 키가 한도에 걸리면 그 키만 쉬고 나머지는 계속합니다.
+- `.env`는 `.gitignore`에 들어 있어 git에 올라가지 않습니다. 키를 코드, 명령줄, 채팅에 붙여 넣지 마세요.
+- 터미널에서 `export NVIDIA_API_KEY=...`로 넣은 값이 있으면 `.env`보다 우선합니다.
+- 다른 OpenAI 호환 API를 쓰려면 `.env`에 `SYNTH_BASE_URL=...`을 넣습니다.
+
+## 데이터 만들기와 학습 순서
+
+이 저장소에는 결과 데이터가 들어 있어(`data/sft/synth*/dialogs.jsonl`, `data/dpo/*.jsonl`) 합성 단계를 건너뛰고 바로 학습할 수도 있습니다.
+
+```bash
+# 1) SFT 대화 합성 (API 키 필요). 중간에 끊겨도 같은 명령으로 이어 감
+python scripts/synth_sft.py --model mistralai/mistral-large-4-1t-a52b --n 20 --out data/sft/trial    # 시험
+python scripts/synth_sft.py --model mistralai/mistral-large-4-1t-a52b --n 6000 --out data/sft/synth
+python scripts/synth_status.py data/sft/synth --watch 10                                            # 진행 현황
+
+# 2) SFT (GPU)
+python scripts/prepare_sft.py --inputs data/sft/synth data/sft/synth2 data/sft/synth_boost --out data/sft/tokens
+python scripts/sft.py --out runs/sft
+
+# 3) DPO: 후보 생성(GPU) → 교사 채점(API 키) → 쌍 만들기 → 학습(GPU)
+python scripts/dpo_sample.py --ckpt runs/sft/best_model.pt
+python scripts/dpo_judge.py --model mistralai/mistral-large-4-1t-a52b --extra-body '{"reasoning_effort":"low"}'
+python scripts/prepare_dpo.py
+python scripts/dpo.py --init runs/sft/best_model.pt --out runs/dpo
+
+# 4) (비교 실험) Gemma 3를 같은 데이터로 SFT
+python scripts/gemma_sft.py --model unsloth/gemma-3-270m --out runs/gemma270m_sft
+python scripts/gemma_sft.py --model unsloth/gemma-3-1b-pt --out runs/gemma1b_sft --lora 16 --grad-ckpt
+```
+
+각 단계의 설정, 이유, 결과는 [학습 과정 기록](docs/training/README.md) 6–10장에 있습니다.
+
+## Hugging Face에 올리기
+
+```bash
+# 1) 업로드용 폴더 만들기 (변환 + 검증 + 설명서 + 시험 생성)
+python scripts/export_hf.py ours  --ckpt runs/dpo_r2/best_model.pt --out hf_export/yuuhi-0.11b
+python scripts/export_hf.py gemma --ckpt runs/gemma270m_sft/best    --out hf_export/yuuhi-gemma3-270m
+python scripts/export_hf.py gemma --ckpt runs/gemma1b_sft/best      --out hf_export/yuuhi-gemma3-1b
+
+# 2) 올리기: .env에 HF_TOKEN=hf_... (Write 권한) 를 넣거나 `hf auth login` 후
+python scripts/upload_hf.py              # 기본은 비공개 저장소. 공개는 --public
+```
+
+- 직접 만든 모델은 구조가 GPT-2와 같아 `GPT2LMHeadModel`로 변환합니다(없던 bias는 0). 변환 뒤 원래 모델과 logits가 같은지 확인합니다.
+- 세 모델 모두 tokenizer에 `chat_template`을 넣어, `apply_chat_template`가 학습 때와 token 단위로 같은 프롬프트를 만듭니다.
+- 모델 설명서 원본: `docs/hf/`
 
 ## 사전학습 순서
 
@@ -95,11 +215,21 @@ python scripts/pretrain.py --preset tiny --tokenizer artifacts/tok_test.json --d
 ## 폴더 구조
 
 ```
-kogpt/        모델·데이터·checkpoint·모니터링 모듈
-scripts/      check_env, train_tokenizer, prepare_data, pretrain, run_pretrain.sh, generate
-docs/         캐릭터 설정서, 대화 형식
+kogpt/        모델·대화 형식·데이터·checkpoint·API 키(.env) 모듈
+scripts/      사전학습(train_tokenizer, prepare_data, pretrain) / SFT(synth_sft, prepare_sft, sft)
+              DPO(dpo_sample, dpo_judge, prepare_dpo, dpo) / Gemma 비교(gemma_sft, compare_eval)
+              사용·배포(chat, export_hf, upload_hf)
+docs/         캐릭터 설정서, 대화 형식, 학습 과정 기록, Hugging Face 모델 설명서(hf/)
 tests/        pytest
-data/         raw(원본), cache(임시 다운로드), tokens(token 파일)   ← git 제외
-artifacts/    tokenizer.json                                        ← git 제외
-runs/         checkpoint, 로그                                      ← git 제외
+data/sft/     합성 SFT 대화 (synth*/dialogs.jsonl)
+data/dpo/     DPO 후보 답장과 교사 채점 (*.jsonl)
+artifacts/    tokenizer.json
+.env.example  API 키 예시 (실제 키는 .env, git 제외)
+data/raw, data/tokens*, runs/, hf_export/   ← git 제외 (용량이 크거나 다시 만들 수 있음)
 ```
+
+## 라이선스와 출처
+
+- 사전학습 데이터: [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) (ODC-By 1.0), [한국어 위키백과](https://huggingface.co/datasets/wikimedia/wikipedia) (CC BY-SA 4.0)
+- 합성 대화·채점 데이터: NVIDIA NIM을 통해 Mistral 모델로 생성
+- Gemma 파생 모델: [Gemma Terms of Use](https://ai.google.dev/gemma/terms)
